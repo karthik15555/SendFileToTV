@@ -8,6 +8,10 @@ import android.net.Uri;
 import android.database.Cursor;
 import android.provider.OpenableColumns;
 import android.view.View;
+import android.view.animation.*;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.widget.*;
 
 import java.io.*;
@@ -26,10 +30,12 @@ public class MainActivity extends Activity {
     private final ExecutorService executor =
             Executors.newSingleThreadExecutor();
 
+    private LinearLayout root, devicesContainer;
     private TextView status, ipText, selectedText;
+    private TextView radar;
     private EditText ipInput, pinInput;
     private Button chooseButton, sendButton;
-    private LinearLayout devicesContainer;
+    private ProgressBar progress;
 
     private TransferServer server;
     private DeviceDiscovery discovery;
@@ -41,10 +47,16 @@ public class MainActivity extends Activity {
     private final LinkedHashMap<String, String[]> devices =
             new LinkedHashMap<>();
 
+    private int dp(int n) {
+        return (int) (n *
+                getResources().getDisplayMetrics().density + 0.5f);
+    }
+
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
         buildUi();
+        startRadar();
         startReceiver();
         startDiscovery();
     }
@@ -52,84 +64,109 @@ public class MainActivity extends Activity {
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
 
-        LinearLayout root = new LinearLayout(this);
+        root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(22), dp(24), dp(22), dp(24));
-        root.setBackgroundColor(0xFF101820);
+        root.setBackgroundColor(Color.rgb(16, 24, 32));
+
         scroll.addView(root);
 
-        root.addView(text("SEND FILE TO TV", 27, 0xFFFFFFFF, true));
-        addGap(root, 5);
+        TextView title = text(
+                "SEND FILE TO TV", 27, Color.WHITE, true);
+        root.addView(title);
+
+        gap(6);
+        root.addView(text(
+                "Fast wireless file sharing",
+                15, 0xFFB8C6D1, false));
+
+        gap(22);
+
+        radar = text(
+                "◉", 55, 0xFF67D5C2, true);
+        radar.setGravity(1);
+        root.addView(radar);
 
         root.addView(text(
-                "Discover and share files over Wi-Fi",
-                14, 0xFFB8C6D1, false));
+                "SEARCHING FOR DEVICES...",
+                14, 0xFF67D5C2, true));
 
-        addGap(root, 24);
-        root.addView(text(
-                "NEARBY DEVICES", 18, 0xFF67D5C2, true));
+        gap(22);
 
-        addGap(root, 8);
         root.addView(text(
-                "Compatible devices running SendFileToTV will appear here.",
-                14, 0xFFDCE5EA, false));
+                "NEARBY DEVICES",
+                18, 0xFF67D5C2, true));
+
+        gap(10);
 
         devicesContainer = new LinearLayout(this);
-        devicesContainer.setOrientation(LinearLayout.VERTICAL);
-
-        addGap(root, 10);
+        devicesContainer.setOrientation(
+                LinearLayout.VERTICAL);
         root.addView(devicesContainer);
 
-        addGap(root, 24);
+        gap(24);
+
         root.addView(text(
-                "RECEIVE ON THIS DEVICE", 17, 0xFF67D5C2, true));
+                "RECEIVE ON THIS DEVICE",
+                17, 0xFF67D5C2, true));
+
+        gap(10);
 
         ipText = text(
                 "Starting receiver...",
-                15, 0xFFFFFFFF, true);
-
-        addGap(root, 10);
+                15, Color.WHITE, true);
         root.addView(ipText);
 
-        addGap(root, 24);
-        root.addView(text(
-                "SEND A FILE", 17, 0xFF67D5C2, true));
+        gap(24);
 
-        addGap(root, 8);
         root.addView(text(
-                "Select a device, then enter its PIN.",
-                14, 0xFFDCE5EA, false));
+                "SEND A FILE",
+                17, 0xFF67D5C2, true));
+
+        gap(8);
 
         ipInput = edit("Device IP address");
-        addGap(root, 10);
         root.addView(ipInput);
 
+        gap(10);
+
         pinInput = edit("6-digit device PIN");
-        addGap(root, 10);
         root.addView(pinInput);
 
+        gap(12);
+
         chooseButton = button("CHOOSE FILE");
-        addGap(root, 12);
         root.addView(chooseButton);
+
+        gap(8);
 
         selectedText = text(
                 "No file selected",
                 14, 0xFFB8C6D1, false);
-
-        addGap(root, 8);
         root.addView(selectedText);
+
+        gap(12);
 
         sendButton = button("SEND FILE");
         sendButton.setEnabled(false);
-
-        addGap(root, 12);
         root.addView(sendButton);
 
-        addGap(root, 22);
-        status = text(
-                "Searching for nearby devices...",
-                14, 0xFFFFFFFF, false);
+        gap(18);
 
+        progress = new ProgressBar(
+                this, null,
+                android.R.attr.progressBarStyleHorizontal);
+
+        progress.setMax(100);
+        progress.setProgress(0);
+        progress.setVisibility(View.GONE);
+        root.addView(progress);
+
+        gap(10);
+
+        status = text(
+                "Ready to share",
+                14, Color.WHITE, false);
         root.addView(status);
 
         chooseButton.setOnClickListener(v -> pickFile());
@@ -147,7 +184,7 @@ public class MainActivity extends Activity {
         t.setTextColor(color);
 
         if (bold) {
-            t.setTypeface(null, 1);
+            t.setTypeface(null, Typeface.BOLD);
         }
 
         return t;
@@ -156,7 +193,7 @@ public class MainActivity extends Activity {
     private EditText edit(String hint) {
         EditText e = new EditText(this);
         e.setSingleLine(true);
-        e.setTextColor(0xFFFFFFFF);
+        e.setTextColor(Color.WHITE);
         e.setHintTextColor(0xFF9EADB8);
         e.setHint(hint);
         e.setPadding(dp(14), dp(10), dp(14), dp(10));
@@ -174,15 +211,34 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private void addGap(LinearLayout layout, int height) {
+    private void gap(int height) {
         View v = new View(this);
-        layout.addView(v,
-                new LinearLayout.LayoutParams(1, dp(height)));
+        root.addView(v,
+                new LinearLayout.LayoutParams(
+                        1, dp(height)));
     }
 
-    private int dp(int n) {
-        return (int) (n *
-                getResources().getDisplayMetrics().density + 0.5f);
+    private void startRadar() {
+        Animation pulse = new ScaleAnimation(
+                0.85f, 1.15f,
+                0.85f, 1.15f,
+                Animation.RELATIVE_TO_SELF, 0.5f,
+                Animation.RELATIVE_TO_SELF, 0.5f);
+
+        pulse.setDuration(1000);
+        pulse.setRepeatMode(Animation.REVERSE);
+        pulse.setRepeatCount(Animation.INFINITE);
+        pulse.setInterpolator(new AccelerateDecelerateInterpolator());
+
+        radar.startAnimation(pulse);
+    }
+
+    private void animateDevice(View view) {
+        Animation pulse = new AlphaAnimation(0.65f, 1f);
+        pulse.setDuration(800);
+        pulse.setRepeatMode(Animation.REVERSE);
+        pulse.setRepeatCount(Animation.INFINITE);
+        view.startAnimation(pulse);
     }
 
     private void startReceiver() {
@@ -190,29 +246,29 @@ public class MainActivity extends Activity {
             server = new TransferServer(
                     getApplicationContext(),
                     msg -> runOnUiThread(() -> {
-                        if (status != null) status.setText(msg);
+                        if (status != null) {
+                            status.setText(msg);
+                        }
                     }));
 
             server.startServer();
 
             ipText.setText(
-                    "This device is ready to receive\n" +
+                    "READY TO RECEIVE\n" +
                     "IP: " + server.getIpAddress() +
                     "\nPIN: " + server.getPin() +
                     "\nPort: " + PORT);
 
         } catch (Exception e) {
             server = null;
-            ipText.setText("Receiver could not start.");
-            status.setText("Receiver error: " + e.getMessage());
+            ipText.setText("Receiver could not start");
+            status.setText(
+                    "Receiver error: " + e.getMessage());
         }
     }
 
     private void startDiscovery() {
-        if (server == null) {
-            status.setText("Receiver unavailable. Discovery not started.");
-            return;
-        }
+        if (server == null) return;
 
         try {
             discovery = new DeviceDiscovery(
@@ -228,12 +284,14 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onDeviceLost(String name) {
-                    runOnUiThread(() -> removeDevice(name));
+                    runOnUiThread(() ->
+                            removeDevice(name));
                 }
 
                 @Override
                 public void onError(String message) {
-                    runOnUiThread(() -> status.setText(message));
+                    runOnUiThread(() ->
+                            status.setText(message));
                 }
             });
 
@@ -257,7 +315,7 @@ public class MainActivity extends Activity {
         });
 
         rebuildDeviceList();
-        status.setText("Nearby device found: " + name);
+        status.setText("Device found: " + name);
     }
 
     private void removeDevice(String name) {
@@ -273,16 +331,17 @@ public class MainActivity extends Activity {
         for (String[] device : devices.values()) {
             String name = device[0];
             String host = device[1];
-            String port = device[2];
 
             Button b = button(
-                    name + "\n" + host + ":" + port);
+                    "●  " + name + "\n" + host);
+
+            animateDevice(b);
 
             b.setOnClickListener(v -> {
                 ipInput.setText(host);
                 status.setText(
                         "Selected " + name +
-                        ". Enter the PIN shown on that device.");
+                        ". Enter its PIN.");
             });
 
             devicesContainer.addView(b);
@@ -311,7 +370,6 @@ public class MainActivity extends Activity {
                 data != null) {
 
             selectedUri = data.getData();
-
             if (selectedUri == null) return;
 
             try {
@@ -325,10 +383,7 @@ public class MainActivity extends Activity {
             selectedSize = querySize(selectedUri);
 
             selectedText.setText(
-                    selectedName +
-                    (selectedSize >= 0
-                            ? " • " + human(selectedSize)
-                            : ""));
+                    "Selected: " + selectedName);
 
             sendButton.setEnabled(true);
         }
@@ -344,7 +399,6 @@ public class MainActivity extends Activity {
 
                 if (i >= 0) return c.getString(i);
             }
-
         } catch (Exception ignored) {}
 
         return "shared-file";
@@ -362,7 +416,6 @@ public class MainActivity extends Activity {
                     return c.getLong(i);
                 }
             }
-
         } catch (Exception ignored) {}
 
         return -1;
@@ -375,23 +428,24 @@ public class MainActivity extends Activity {
         String pin = pinInput.getText().toString().trim();
 
         if (host.isEmpty() || pin.isEmpty()) {
-            status.setText("Enter the device IP and PIN first.");
+            status.setText("Enter IP and PIN first");
             return;
         }
 
-        if (host.contains("://") ||
+        if (host.contains(":") ||
                 host.contains("/") ||
-                host.contains(":")) {
-            status.setText(
-                    "Enter only the IP address, without a port.");
+                host.contains("://")) {
+            status.setText("Enter only the IP address");
             return;
         }
 
-        final Uri fileUri = selectedUri;
-        final String fileName = selectedName;
-        final long fileSize = selectedSize;
+        Uri fileUri = selectedUri;
+        String fileName = selectedName;
+        long fileSize = selectedSize;
 
         sendButton.setEnabled(false);
+        progress.setVisibility(View.VISIBLE);
+        progress.setProgress(0);
         status.setText("Connecting...");
 
         executor.execute(() -> {
@@ -405,7 +459,8 @@ public class MainActivity extends Activity {
                         "http://" + host + ":" + PORT +
                         "/upload?name=" + encodedName);
 
-                conn = (HttpURLConnection) url.openConnection();
+                conn = (HttpURLConnection)
+                        url.openConnection();
 
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(0);
@@ -438,28 +493,25 @@ public class MainActivity extends Activity {
                                 "Cannot open selected file");
                     }
 
-                    byte[] buffer = new byte[262144];
+                    byte[] buffer = new byte[65536];
                     int n;
                     long sent = 0;
-                    long last = 0;
 
                     while ((n = in.read(buffer)) != -1) {
                         out.write(buffer, 0, n);
                         sent += n;
 
-                        long now = System.currentTimeMillis();
+                        final int percent =
+                                fileSize > 0
+                                ? (int) Math.min(
+                                        100, sent * 100 / fileSize)
+                                : 0;
 
-                        if (now - last > 500) {
-                            long current = sent;
-
-                            runOnUiThread(() ->
-                                    status.setText(
-                                            "Sending... " +
-                                            human(current) +
-                                            " transferred"));
-
-                            last = now;
-                        }
+                        runOnUiThread(() -> {
+                            progress.setProgress(percent);
+                            status.setText(
+                                    "Sending... " + percent + "%");
+                        });
                     }
 
                     out.flush();
@@ -474,29 +526,47 @@ public class MainActivity extends Activity {
 
                 String message = readText(response);
 
-                String result = code == 200
-                        ? "Transfer complete: " + message
-                        : "Transfer failed (" +
-                          code + "): " + message;
-
-                runOnUiThread(() -> {
-                    status.setText(result);
-                    sendButton.setEnabled(true);
-                });
+                if (code == 200) {
+                    runOnUiThread(() -> {
+                        progress.setProgress(100);
+                        status.setText(
+                                "✓ TRANSFER COMPLETE!");
+                        successAnimation();
+                    });
+                } else {
+                    runOnUiThread(() ->
+                            status.setText(
+                                    "Transfer failed (" +
+                                    code + "): " + message));
+                }
 
             } catch (Exception e) {
-                String msg =
-                        "Transfer error: " + e.getMessage();
-
-                runOnUiThread(() -> {
-                    status.setText(msg);
-                    sendButton.setEnabled(true);
-                });
+                runOnUiThread(() ->
+                        status.setText(
+                                "Transfer error: " +
+                                e.getMessage()));
 
             } finally {
                 if (conn != null) conn.disconnect();
+
+                runOnUiThread(() ->
+                        sendButton.setEnabled(true));
             }
         });
+    }
+
+    private void successAnimation() {
+        ScaleAnimation scale = new ScaleAnimation(
+                0.5f, 1.2f,
+                0.5f, 1.2f,
+                Animation.RELATIVE_TO_SELF, 0.5f,
+                Animation.RELATIVE_TO_SELF, 0.5f);
+
+        scale.setDuration(450);
+        scale.setRepeatCount(1);
+        scale.setRepeatMode(Animation.REVERSE);
+
+        status.startAnimation(scale);
     }
 
     private String readText(InputStream in)
@@ -505,7 +575,8 @@ public class MainActivity extends Activity {
         if (in == null) return "";
 
         try (InputStream input = in;
-             ByteArrayOutputStream b = new ByteArrayOutputStream()) {
+             ByteArrayOutputStream b =
+                     new ByteArrayOutputStream()) {
 
             byte[] buf = new byte[1024];
             int n;
@@ -518,26 +589,6 @@ public class MainActivity extends Activity {
                     b.toByteArray(),
                     StandardCharsets.UTF_8);
         }
-    }
-
-    private String human(long bytes) {
-        if (bytes < 1024) return bytes + " B";
-
-        if (bytes < 1024L * 1024) {
-            return String.format(
-                    Locale.US, "%.1f KB",
-                    bytes / 1024.0);
-        }
-
-        if (bytes < 1024L * 1024 * 1024) {
-            return String.format(
-                    Locale.US, "%.1f MB",
-                    bytes / (1024.0 * 1024));
-        }
-
-        return String.format(
-                Locale.US, "%.2f GB",
-                bytes / (1024.0 * 1024 * 1024));
     }
 
     @Override
