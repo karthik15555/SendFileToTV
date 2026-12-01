@@ -3,7 +3,8 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -11,13 +12,14 @@ permissions:
 
 jobs:
   build:
+    name: Build SendFileToTV APK
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -28,11 +30,19 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build APK
-        run: gradle :app:assembleDebug --no-daemon
+      - name: Check AndroidManifest.xml
+        run: |
+          echo "Checking AndroidManifest.xml..."
+          xmllint --noout app/src/main/AndroidManifest.xml
+
+      - name: Build APK with detailed errors
+        run: |
+          gradle :app:assembleDebug --no-daemon --stacktrace --info
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: Send-File-to-TV-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
