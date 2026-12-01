@@ -30,14 +30,16 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Check AndroidManifest.xml
+      - name: Validate AndroidManifest.xml
         run: |
-          echo "Checking AndroidManifest.xml..."
-          xmllint --noout app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          ET.parse("app/src/main/AndroidManifest.xml")
+          print("AndroidManifest.xml is valid XML")
+          PY
 
       - name: Build APK with detailed errors
-        run: |
-          gradle :app:assembleDebug --no-daemon --stacktrace --info
+        run: gradle :app:assembleDebug --no-daemon --stacktrace --info
 
       - name: Upload APK
         if: success()
