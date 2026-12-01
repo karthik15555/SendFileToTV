@@ -17,9 +17,8 @@
         android:supportsRtl="true">
 
         <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:screenOrientation="unspecified">
+            android:name="com.example.sendfiletotv.MainActivity"
+            android:exported="true">
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -30,4 +29,5 @@
         </activity>
 
     </application>
+
 </manifest>
