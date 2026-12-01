@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
     private String selectedName = "file";
     private long selectedSize = -1;
 
-    private final LinkedHashMap<String, String> devices =
+    private final LinkedHashMap<String, String[]> devices =
             new LinkedHashMap<>();
 
     @Override
@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
 
         root.addView(text("SEND FILE TO TV", 27, 0xFFFFFFFF, true));
         addGap(root, 5);
+
         root.addView(text(
                 "Discover and share files over Wi-Fi",
                 14, 0xFFB8C6D1, false));
@@ -75,6 +76,7 @@ public class MainActivity extends Activity {
 
         devicesContainer = new LinearLayout(this);
         devicesContainer.setOrientation(LinearLayout.VERTICAL);
+
         addGap(root, 10);
         root.addView(devicesContainer);
 
@@ -95,7 +97,7 @@ public class MainActivity extends Activity {
 
         addGap(root, 8);
         root.addView(text(
-                "Select a nearby device above, then enter its PIN.",
+                "Select a device, then enter its PIN.",
                 14, 0xFFDCE5EA, false));
 
         ipInput = edit("Device IP address");
@@ -127,6 +129,7 @@ public class MainActivity extends Activity {
         status = text(
                 "Searching for nearby devices...",
                 14, 0xFFFFFFFF, false);
+
         root.addView(status);
 
         chooseButton.setOnClickListener(v -> pickFile());
@@ -171,9 +174,10 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private void addGap(LinearLayout l, int h) {
+    private void addGap(LinearLayout layout, int height) {
         View v = new View(this);
-        l.addView(v, new LinearLayout.LayoutParams(1, dp(h)));
+        layout.addView(v,
+                new LinearLayout.LayoutParams(1, dp(height)));
     }
 
     private int dp(int n) {
@@ -185,8 +189,9 @@ public class MainActivity extends Activity {
         try {
             server = new TransferServer(
                     getApplicationContext(),
-                    msg -> runOnUiThread(() ->
-                            status.setText(msg)));
+                    msg -> runOnUiThread(() -> {
+                        if (status != null) status.setText(msg);
+                    }));
 
             server.startServer();
 
@@ -199,12 +204,16 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             server = null;
             ipText.setText("Receiver could not start.");
-            status.setText(
-                    "Receiver error: " + e.getMessage());
+            status.setText("Receiver error: " + e.getMessage());
         }
     }
 
     private void startDiscovery() {
+        if (server == null) {
+            status.setText("Receiver unavailable. Discovery not started.");
+            return;
+        }
+
         try {
             discovery = new DeviceDiscovery(
                     getApplicationContext(),
@@ -213,7 +222,6 @@ public class MainActivity extends Activity {
                 @Override
                 public void onDeviceFound(
                         String name, String host, int port) {
-
                     runOnUiThread(() ->
                             addDevice(name, host, port));
                 }
@@ -225,8 +233,7 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onError(String message) {
-                    runOnUiThread(() ->
-                            status.setText(message));
+                    runOnUiThread(() -> status.setText(message));
                 }
             });
 
@@ -243,55 +250,43 @@ public class MainActivity extends Activity {
 
         String key = name + "|" + host + "|" + port;
 
-        if (devices.containsKey(key)) {
-            return;
-        }
+        if (devices.containsKey(key)) return;
 
-        devices.put(key, name);
-
-        Button deviceButton = button(
-                name + "\n" + host + ":" + port);
-
-        deviceButton.setOnClickListener(v -> {
-            ipInput.setText(host);
-            status.setText(
-                    "Selected " + name +
-                    ". Enter the PIN shown on that device.");
+        devices.put(key, new String[]{
+                name, host, String.valueOf(port)
         });
 
-        devicesContainer.addView(deviceButton);
-
+        rebuildDeviceList();
         status.setText("Nearby device found: " + name);
     }
 
     private void removeDevice(String name) {
         devices.entrySet().removeIf(
-                entry -> entry.getValue().equals(name));
+                entry -> entry.getValue()[0].equals(name));
 
-        devicesContainer.removeAllViews();
-
-        for (String key : devices.keySet()) {
-            String[] parts = key.split("\\|", -1);
-
-            if (parts.length == 3) {
-                addDeviceButton(
-                        parts[0], parts[1], parts[2]);
-            }
-        }
+        rebuildDeviceList();
     }
 
-    private void addDeviceButton(
-            String name, String host, String port) {
+    private void rebuildDeviceList() {
+        devicesContainer.removeAllViews();
 
-        Button b = button(name + "\n" + host + ":" + port);
+        for (String[] device : devices.values()) {
+            String name = device[0];
+            String host = device[1];
+            String port = device[2];
 
-        b.setOnClickListener(v -> {
-            ipInput.setText(host);
-            status.setText(
-                    "Enter the PIN shown on " + name);
-        });
+            Button b = button(
+                    name + "\n" + host + ":" + port);
 
-        devicesContainer.addView(b);
+            b.setOnClickListener(v -> {
+                ipInput.setText(host);
+                status.setText(
+                        "Selected " + name +
+                        ". Enter the PIN shown on that device.");
+            });
+
+            devicesContainer.addView(b);
+        }
     }
 
     private void pickFile() {
@@ -363,7 +358,9 @@ public class MainActivity extends Activity {
                 int i = c.getColumnIndex(
                         OpenableColumns.SIZE);
 
-                if (i >= 0) return c.getLong(i);
+                if (i >= 0 && !c.isNull(i)) {
+                    return c.getLong(i);
+                }
             }
 
         } catch (Exception ignored) {}
@@ -378,15 +375,13 @@ public class MainActivity extends Activity {
         String pin = pinInput.getText().toString().trim();
 
         if (host.isEmpty() || pin.isEmpty()) {
-            status.setText(
-                    "Enter the device IP and PIN first.");
+            status.setText("Enter the device IP and PIN first.");
             return;
         }
 
         if (host.contains("://") ||
                 host.contains("/") ||
                 host.contains(":")) {
-
             status.setText(
                     "Enter only the IP address, without a port.");
             return;
@@ -433,7 +428,6 @@ public class MainActivity extends Activity {
                 try (InputStream in =
                              getContentResolver()
                                      .openInputStream(fileUri);
-
                      OutputStream out =
                              new BufferedOutputStream(
                                      conn.getOutputStream(),
@@ -500,9 +494,7 @@ public class MainActivity extends Activity {
                 });
 
             } finally {
-                if (conn != null) {
-                    conn.disconnect();
-                }
+                if (conn != null) conn.disconnect();
             }
         });
     }
@@ -512,19 +504,20 @@ public class MainActivity extends Activity {
 
         if (in == null) return "";
 
-        ByteArrayOutputStream b =
-                new ByteArrayOutputStream();
+        try (InputStream input = in;
+             ByteArrayOutputStream b = new ByteArrayOutputStream()) {
 
-        byte[] buf = new byte[1024];
-        int n;
+            byte[] buf = new byte[1024];
+            int n;
 
-        while ((n = in.read(buf)) != -1) {
-            b.write(buf, 0, n);
+            while ((n = input.read(buf)) != -1) {
+                b.write(buf, 0, n);
+            }
+
+            return new String(
+                    b.toByteArray(),
+                    StandardCharsets.UTF_8);
         }
-
-        return new String(
-                b.toByteArray(),
-                StandardCharsets.UTF_8);
     }
 
     private String human(long bytes) {
@@ -549,16 +542,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (discovery != null) {
-            discovery.stop();
-        }
-
-        if (server != null) {
-            server.stopServer();
-        }
+        if (discovery != null) discovery.stop();
+        if (server != null) server.stopServer();
 
         executor.shutdownNow();
-
         super.onDestroy();
     }
 }
