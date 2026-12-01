@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.net.Uri;
 import android.database.Cursor;
 import android.provider.OpenableColumns;
@@ -16,7 +17,6 @@ import android.widget.*;
 
 import java.io.*;
 import java.net.*;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.LinkedHashMap;
 import java.util.concurrent.ExecutorService;
@@ -71,98 +71,80 @@ public class MainActivity extends Activity {
 
         scroll.addView(root);
 
-        root.addView(text(
-                "SEND FILE TO TV", 27, Color.WHITE, true));
+        root.addView(text("SEND FILE TO TV",
+                27, Color.WHITE, true));
 
         gap(6);
-        root.addView(text(
-                "Fast wireless file sharing",
+        root.addView(text("Fast wireless file sharing",
                 15, 0xFFB8C6D1, false));
 
         gap(22);
-
         radar = text("◉", 55, 0xFF67D5C2, true);
         radar.setGravity(1);
         root.addView(radar);
 
-        root.addView(text(
-                "SEARCHING FOR DEVICES...",
+        root.addView(text("SEARCHING FOR DEVICES...",
                 14, 0xFF67D5C2, true));
 
         gap(22);
-        root.addView(text(
-                "NEARBY DEVICES",
+        root.addView(text("NEARBY DEVICES",
                 18, 0xFF67D5C2, true));
 
         gap(10);
-
         devicesContainer = new LinearLayout(this);
         devicesContainer.setOrientation(LinearLayout.VERTICAL);
         root.addView(devicesContainer);
 
         gap(24);
-        root.addView(text(
-                "RECEIVE ON THIS DEVICE",
+        root.addView(text("RECEIVE ON THIS DEVICE",
                 17, 0xFF67D5C2, true));
 
         gap(10);
-
-        ipText = text(
-                "Starting receiver...", 15, Color.WHITE, true);
+        ipText = text("Starting receiver...",
+                15, Color.WHITE, true);
         root.addView(ipText);
 
         gap(10);
-
-        receiveProgress = new ProgressBar(
-                this, null,
+        receiveProgress = new ProgressBar(this, null,
                 android.R.attr.progressBarStyleHorizontal);
         receiveProgress.setMax(100);
         receiveProgress.setProgress(0);
         root.addView(receiveProgress);
 
         gap(6);
-
         receiveDetails = text(
                 "Waiting for incoming files...",
                 13, 0xFFB8C6D1, false);
         root.addView(receiveDetails);
 
         gap(24);
-        root.addView(text(
-                "SEND A FILE",
+        root.addView(text("SEND A FILE",
                 17, 0xFF67D5C2, true));
 
         gap(8);
-
         ipInput = edit("Device IP address");
         root.addView(ipInput);
 
         gap(10);
-
         pinInput = edit("6-digit device PIN");
         root.addView(pinInput);
 
         gap(12);
-
         chooseButton = button("CHOOSE FILE");
         root.addView(chooseButton);
 
         gap(8);
-
-        selectedText = text(
-                "No file selected", 14, 0xFFB8C6D1, false);
+        selectedText = text("No file selected",
+                14, 0xFFB8C6D1, false);
         root.addView(selectedText);
 
         gap(12);
-
         sendButton = button("SEND FILE");
         sendButton.setEnabled(false);
         root.addView(sendButton);
 
         gap(18);
-
-        progress = new ProgressBar(
-                this, null,
+        progress = new ProgressBar(this, null,
                 android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
         progress.setProgress(0);
@@ -170,16 +152,14 @@ public class MainActivity extends Activity {
         root.addView(progress);
 
         gap(8);
-
         sendDetails = text(
                 "Elapsed: 00:00 | Remaining: --",
                 13, 0xFFB8C6D1, false);
         root.addView(sendDetails);
 
         gap(10);
-
-        status = text(
-                "Ready to share", 14, Color.WHITE, false);
+        status = text("Ready to share",
+                14, Color.WHITE, false);
         root.addView(status);
 
         chooseButton.setOnClickListener(v -> pickFile());
@@ -188,16 +168,13 @@ public class MainActivity extends Activity {
         setContentView(scroll);
     }
 
-    private TextView text(
-            String value, int size, int color, boolean bold) {
-
+    private TextView text(String value, int size,
+                          int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(value);
         t.setTextSize(size);
         t.setTextColor(color);
-
         if (bold) t.setTypeface(null, Typeface.BOLD);
-
         return t;
     }
 
@@ -217,8 +194,7 @@ public class MainActivity extends Activity {
         b.setText(label);
         b.setTextColor(0xFF101820);
         b.setBackgroundTintList(
-                android.content.res.ColorStateList.valueOf(
-                        0xFF67D5C2));
+                ColorStateList.valueOf(0xFF67D5C2));
         return b;
     }
 
@@ -230,17 +206,14 @@ public class MainActivity extends Activity {
 
     private void startRadar() {
         Animation pulse = new ScaleAnimation(
-                0.85f, 1.15f,
-                0.85f, 1.15f,
+                0.85f, 1.15f, 0.85f, 1.15f,
                 Animation.RELATIVE_TO_SELF, 0.5f,
                 Animation.RELATIVE_TO_SELF, 0.5f);
-
         pulse.setDuration(1000);
         pulse.setRepeatMode(Animation.REVERSE);
         pulse.setRepeatCount(Animation.INFINITE);
         pulse.setInterpolator(
                 new AccelerateDecelerateInterpolator());
-
         radar.startAnimation(pulse);
     }
 
@@ -289,7 +262,6 @@ public class MainActivity extends Activity {
                                 0.001, elapsedMillis / 1000.0);
 
                         double speed = received / seconds;
-
                         String remaining = "--";
 
                         if (total > 0 && speed > 0) {
@@ -510,6 +482,7 @@ public class MainActivity extends Activity {
                 conn.setReadTimeout(0);
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
+
                 conn.setRequestProperty("X-Transfer-Pin", pin);
                 conn.setRequestProperty(
                         "Content-Type", "application/octet-stream");
@@ -550,8 +523,8 @@ public class MainActivity extends Activity {
 
                         double seconds = Math.max(
                                 0.001, elapsed / 1000.0);
-                        double speed = sent / seconds;
 
+                        double speed = sent / seconds;
                         String remaining = "--";
 
                         if (fileSize > 0 && speed > 0) {
@@ -617,6 +590,26 @@ public class MainActivity extends Activity {
         });
     }
 
+    private String readText(InputStream input) {
+        if (input == null) return "";
+
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(input))) {
+
+            StringBuilder result = new StringBuilder();
+            String line;
+
+            while ((line = reader.readLine()) != null) {
+                result.append(line).append("\n");
+            }
+
+            return result.toString();
+
+        } catch (Exception e) {
+            return "Could not read server response";
+        }
+    }
+
     private String formatDuration(long seconds) {
         long hours = seconds / 3600;
         long minutes = (seconds % 3600) / 60;
@@ -652,4 +645,24 @@ public class MainActivity extends Activity {
                 Animation.RELATIVE_TO_SELF, 0.5f);
 
         scale.setDuration(450);
-        scale.setRepe
+        scale.setRepeatCount(0);
+        scale.setFillAfter(false);
+
+        status.startAnimation(scale);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (discovery != null) {
+            discovery.stop();
+        }
+
+        if (server != null) {
+            server.stopServer();
+        }
+
+        executor.shutdownNow();
+
+        super.onDestroy();
+    }
+}
