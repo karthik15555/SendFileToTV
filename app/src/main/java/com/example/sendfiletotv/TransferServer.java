@@ -3,21 +3,32 @@ package com.example.sendfiletotv;
 
 import android.content.Context;
 import android.os.Environment;
+
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.*;
-import java.security.SecureRandom;
 
 public class TransferServer {
+
     public interface Listener {
         void onMessage(String message);
+
+        default void onProgress(
+                String name,
+                long received,
+                long total,
+                long elapsedMillis) {
+        }
     }
 
     private final Context context;
     private final Listener listener;
-    private final ExecutorService clients = Executors.newCachedThreadPool();
+    private final ExecutorService clients =
+            Executors.newCachedThreadPool();
+
     private volatile boolean running;
     private ServerSocket serverSocket;
     private Thread acceptThread;
@@ -26,7 +37,8 @@ public class TransferServer {
     public TransferServer(Context context, Listener listener) {
         this.context = context;
         this.listener = listener;
-        this.pin = String.format(Locale.US, "%06d",
+        this.pin = String.format(
+                Locale.US, "%06d",
                 new SecureRandom().nextInt(1000000));
     }
 
@@ -44,11 +56,12 @@ public class TransferServer {
             while (running) {
                 try {
                     Socket socket = serverSocket.accept();
-                    socket.setSoTimeout(0);
                     clients.execute(() -> handle(socket));
                 } catch (IOException e) {
-                    if (running)
-                        listener.onMessage("Receiver error: " + e.getMessage());
+                    if (running) {
+                        listener.onMessage(
+                                "Receiver error: " + e.getMessage());
+                    }
                 }
             }
         }, "SFTV-Accept");
@@ -62,9 +75,11 @@ public class TransferServer {
 
         while (interfaces.hasMoreElements()) {
             NetworkInterface ni = interfaces.nextElement();
+
             if (!ni.isUp() || ni.isLoopback()) continue;
 
-            Enumeration<InetAddress> addresses = ni.getInetAddresses();
+            Enumeration<InetAddress> addresses =
+                    ni.getInetAddresses();
 
             while (addresses.hasMoreElements()) {
                 InetAddress address = addresses.nextElement();
@@ -83,31 +98,35 @@ public class TransferServer {
         try (Socket s = socket;
              InputStream rawIn = new BufferedInputStream(
                      s.getInputStream(), 256 * 1024);
-             OutputStream out = new BufferedOutputStream(s.getOutputStream())) {
+             OutputStream out = new BufferedOutputStream(
+                     s.getOutputStream())) {
 
             String request = readLine(rawIn);
 
-            if (request == null || !request.startsWith("POST /upload")) {
-                respond(out, 404, "Use Send File to TV to transfer files.");
+            if (request == null ||
+                    !request.startsWith("POST /upload")) {
+                respond(out, 404, "Invalid upload request");
                 return;
             }
 
             Map<String, String> headers = new HashMap<>();
             String line;
 
-            while ((line = readLine(rawIn)) != null && !line.isEmpty()) {
+            while ((line = readLine(rawIn)) != null
+                    && !line.isEmpty()) {
+
                 int colon = line.indexOf(':');
 
                 if (colon > 0) {
                     headers.put(
-                            line.substring(0, colon).trim().toLowerCase(Locale.US),
-                            line.substring(colon + 1).trim()
-                    );
+                            line.substring(0, colon)
+                                    .trim().toLowerCase(Locale.US),
+                            line.substring(colon + 1).trim());
                 }
             }
 
             if (!pin.equals(headers.get("x-transfer-pin"))) {
-                respond(out, 403, "Incorrect TV PIN.");
+                respond(out, 403, "Incorrect device PIN");
                 return;
             }
 
@@ -121,65 +140,90 @@ public class TransferServer {
             }
 
             if (length < 0) {
-                respond(out, 411, "A file size is required. Please retry.");
+                respond(out, 411,
+                        "File size is required. Please retry.");
                 return;
             }
 
             String name = getQueryName(request);
             File target = saveIncoming(name, rawIn, length);
 
-            listener.onMessage("Received: " + target.getName()
-                    + " (" + human(length) + ")");
+            listener.onMessage(
+                    "Received: " + target.getName());
 
-            respond(out, 200, "Saved as " + target.getName());
+            respond(out, 200,
+                    "Saved as " + target.getName());
 
         } catch (Exception e) {
-            listener.onMessage("Receive failed: " + e.getMessage());
+            listener.onMessage(
+                    "Receive failed: " + e.getMessage());
+
             try {
                 socket.close();
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+            }
         }
     }
 
-    private File saveIncoming(String name, InputStream in, long length)
-            throws Exception {
+    private File saveIncoming(
+            String name,
+            InputStream in,
+            long length) throws Exception {
 
         String safe = new File(name).getName()
                 .replaceAll("[^A-Za-z0-9._ -]", "_");
 
-        if (safe.trim().isEmpty() || safe.equals(".") || safe.equals("..")) {
+        if (safe.trim().isEmpty()
+                || safe.equals(".")
+                || safe.equals("..")) {
             safe = "received-file";
         }
 
-        File dir = new File(
-                context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                "Received"
-        );
+        File base = context.getExternalFilesDir(
+                Environment.DIRECTORY_DOWNLOADS);
 
-        if (!dir.exists() && !dir.mkdirs()) {
-            throw new IOException("Cannot create download folder");
+        if (base == null) {
+            throw new IOException("Storage unavailable");
         }
 
-        File target = new File(dir,
-                System.currentTimeMillis() + "_" + safe);
+        File dir = new File(base, "Received");
+
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw new IOException("Cannot create receive folder");
+        }
+
+        File target = new File(
+                dir, System.currentTimeMillis() + "_" + safe);
+
+        long received = 0;
+        long start = System.currentTimeMillis();
+
+        listener.onProgress(name, 0, length, 0);
 
         try (OutputStream file = new BufferedOutputStream(
                 new FileOutputStream(target), 256 * 1024)) {
 
             byte[] buffer = new byte[256 * 1024];
-            long remaining = length;
 
-            while (remaining > 0) {
-                int n = in.read(buffer, 0,
-                        (int) Math.min(buffer.length, remaining));
+            while (received < length) {
+                int n = in.read(
+                        buffer, 0,
+                        (int) Math.min(
+                                buffer.length, length - received));
 
                 if (n < 0) {
                     throw new EOFException(
-                            "Connection ended before file finished");
+                            "Connection ended before transfer finished");
                 }
 
                 file.write(buffer, 0, n);
-                remaining -= n;
+                received += n;
+
+                listener.onProgress(
+                        name,
+                        received,
+                        length,
+                        System.currentTimeMillis() - start);
             }
 
             file.flush();
@@ -195,10 +239,10 @@ public class TransferServer {
 
         if (q < 0) return "received-file";
 
-        String[] parts = request.substring(q + 1).split(" ");
-        String query = parts[0];
+        String[] parts =
+                request.substring(q + 1).split(" ");
 
-        for (String pair : query.split("&")) {
+        for (String pair : parts[0].split("&")) {
             String[] kv = pair.split("=", 2);
 
             if (kv.length == 2 && kv[0].equals("name")) {
@@ -216,7 +260,6 @@ public class TransferServer {
 
         while ((c = in.read()) != -1) {
             got = true;
-
             if (c == '\n') break;
             if (c != '\r') b.write(c);
 
@@ -226,12 +269,13 @@ public class TransferServer {
         }
 
         if (!got && b.size() == 0) return null;
-
         return b.toString("UTF-8");
     }
 
-    private void respond(OutputStream out, int code, String message)
-            throws IOException {
+    private void respond(
+            OutputStream out,
+            int code,
+            String message) throws IOException {
 
         byte[] body = message.getBytes(StandardCharsets.UTF_8);
 
@@ -250,24 +294,13 @@ public class TransferServer {
         out.flush();
     }
 
-    private String human(long bytes) {
-        if (bytes < 1024L * 1024)
-            return String.format(Locale.US, "%.1f KB", bytes / 1024.0);
-
-        if (bytes < 1024L * 1024 * 1024)
-            return String.format(Locale.US, "%.1f MB",
-                    bytes / (1024.0 * 1024));
-
-        return String.format(Locale.US, "%.2f GB",
-                bytes / (1024.0 * 1024 * 1024));
-    }
-
     public void stopServer() {
         running = false;
 
         try {
             if (serverSocket != null) serverSocket.close();
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        }
 
         clients.shutdownNow();
     }
