@@ -1,50 +1,33 @@
 
-name: Build Android APK
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-on:
-  push:
-    branches:
-      - main
-  workflow_dispatch:
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-permissions:
-  contents: read
+    <application
+        android:allowBackup="false"
+        android:label="Send File to TV"
+        android:icon="@drawable/app_icon"
+        android:theme="@style/AppTheme"
+        android:usesCleartextTraffic="true"
+        android:supportsRtl="true">
 
-jobs:
-  build:
-    name: Build SendFileToTV APK
-    runs-on: ubuntu-latest
+        <activity
+            android:name="com.example.sendfiletotv.MainActivity"
+            android:exported="true">
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
 
-      - name: Set up Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+        </activity>
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
+    </application>
 
-      - name: Debug AndroidManifest.xml
-        run: |
-          echo "Checking manifest file..."
-          ls -l app/src/main/AndroidManifest.xml
-          cat -A app/src/main/AndroidManifest.xml
-          python3 -c "import xml.etree.ElementTree as ET; ET.parse('app/src/main/AndroidManifest.xml'); print('XML VALID')"
-
-      - name: Build APK with detailed errors
-        run: |
-          gradle :app:assembleDebug --no-daemon --stacktrace --info
-
-      - name: Upload APK
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Send-File-to-TV-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+</manifest>
