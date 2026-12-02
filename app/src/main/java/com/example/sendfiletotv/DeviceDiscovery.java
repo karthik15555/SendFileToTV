@@ -7,7 +7,10 @@ import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
 
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
 
 public class DeviceDiscovery {
 
@@ -28,22 +31,26 @@ public class DeviceDiscovery {
     private NsdManager.DiscoveryListener discoveryListener;
     private NsdManager.RegistrationListener registrationListener;
 
-    private final AtomicBoolean discovering =
-            new AtomicBoolean(false);
-
-    private final AtomicBoolean registered =
-            new AtomicBoolean(false);
+    private volatile boolean discovering = false;
+    private volatile boolean registered = false;
+    private volatile boolean stopped = true;
 
     private volatile String ownServiceName;
 
-    public DeviceDiscovery(Context context, Listener listener) {
+    private final ArrayDeque<NsdServiceInfo> resolveQueue =
+            new ArrayDeque<>();
 
+    private final Set<String> queuedNames = new HashSet<>();
+
+    private boolean resolving = false;
+
+    public DeviceDiscovery(Context context, Listener listener) {
         Context app = context.getApplicationContext();
 
-        this.nsd = (NsdManager)
+        nsd = (NsdManager)
                 app.getSystemService(Context.NSD_SERVICE);
 
-        this.wifi = (WifiManager)
+        wifi = (WifiManager)
                 app.getSystemService(Context.WIFI_SERVICE);
 
         this.listener = listener;
@@ -52,9 +59,16 @@ public class DeviceDiscovery {
     public void start(int port) {
 
         if (nsd == null || wifi == null) {
-            listener.onError("Wi-Fi discovery is unavailable");
+            listener.onError(
+                    "Wi-Fi discovery is unavailable");
             return;
         }
+
+        if (discovering || registered) {
+            return;
+        }
+
+        stopped = false;
 
         try {
             acquireMulticastLock();
@@ -63,7 +77,8 @@ public class DeviceDiscovery {
 
         } catch (Exception e) {
             listener.onError(
-                    "Discovery startup failed: " + e.getMessage());
+                    "Discovery startup failed: "
+                    + e.getMessage());
             stop();
         }
     }
@@ -86,10 +101,15 @@ public class DeviceDiscovery {
 
         NsdServiceInfo service = new NsdServiceInfo();
 
-        String model = Build.MODEL == null
-                ? "Android Device" : Build.MODEL;
+        String model = Build.MODEL;
 
-        service.setServiceName("SendFileToTV-" + model);
+        if (model == null || model.trim().isEmpty()) {
+            model = "Android Device";
+        }
+
+        service.setServiceName(
+                "SendFileToTV-" + model);
+
         service.setServiceType(SERVICE_TYPE);
         service.setPort(port);
 
@@ -101,30 +121,34 @@ public class DeviceDiscovery {
                     NsdServiceInfo info) {
 
                 ownServiceName = info.getServiceName();
-                registered.set(true);
+                registered = true;
             }
 
             @Override
             public void onRegistrationFailed(
-                    NsdServiceInfo info, int errorCode) {
+                    NsdServiceInfo info,
+                    int errorCode) {
 
                 listener.onError(
-                        "Advertising failed: " + errorCode);
+                        "Advertising failed: "
+                        + errorCode);
             }
 
             @Override
             public void onServiceUnregistered(
                     NsdServiceInfo info) {
 
-                registered.set(false);
+                registered = false;
             }
 
             @Override
             public void onUnregistrationFailed(
-                    NsdServiceInfo info, int errorCode) {
+                    NsdServiceInfo info,
+                    int errorCode) {
 
                 listener.onError(
-                        "Unregister failed: " + errorCode);
+                        "Unregister failed: "
+                        + errorCode);
             }
         };
 
@@ -136,7 +160,7 @@ public class DeviceDiscovery {
 
     private void discover() {
 
-        if (!discovering.compareAndSet(false, true)) {
+        if (discovering || stopped) {
             return;
         }
 
@@ -145,58 +169,37 @@ public class DeviceDiscovery {
 
             @Override
             public void onDiscoveryStarted(String type) {
-                listener.onError("Searching for nearby devices...");
+                discovering = true;
             }
 
             @Override
             public void onServiceFound(
                     NsdServiceInfo service) {
 
-                if (!SERVICE_TYPE.equals(
+                if (stopped) return;
+
+                if (!isCorrectServiceType(
                         service.getServiceType())) {
                     return;
                 }
 
-                // Ignore only this phone's own service.
-                // Do not hide another phone of the same model.
-                if (service.getServiceName().equals(
-                        ownServiceName)) {
+                String name = service.getServiceName();
+
+                if (name == null ||
+                        name.equals(ownServiceName)) {
                     return;
                 }
 
-                try {
-                    nsd.resolveService(
-                            service,
-                            new NsdManager.ResolveListener() {
+                synchronized (resolveQueue) {
 
-                        @Override
-                        public void onResolveFailed(
-                                NsdServiceInfo info,
-                                int errorCode) {
+                    if (queuedNames.contains(name)) {
+                        return;
+                    }
 
-                            listener.onError(
-                                    "Device resolution failed: "
-                                    + errorCode);
-                        }
+                    queuedNames.add(name);
+                    resolveQueue.addLast(service);
 
-                        @Override
-                        public void onServiceResolved(
-                                NsdServiceInfo info) {
-
-                            if (info.getHost() != null) {
-
-                                listener.onDeviceFound(
-                                        info.getServiceName(),
-                                        info.getHost()
-                                                .getHostAddress(),
-                                        info.getPort());
-                            }
-                        }
-                    });
-
-                } catch (Exception e) {
-                    listener.onError(
-                            "Resolve error: " + e.getMessage());
+                    resolveNext();
                 }
             }
 
@@ -204,31 +207,44 @@ public class DeviceDiscovery {
             public void onServiceLost(
                     NsdServiceInfo service) {
 
-                listener.onDeviceLost(
-                        service.getServiceName());
+                String name = service.getServiceName();
+
+                synchronized (resolveQueue) {
+                    queuedNames.remove(name);
+
+                    resolveQueue.removeIf(
+                            item -> name.equals(
+                                    item.getServiceName()));
+                }
+
+                listener.onDeviceLost(name);
             }
 
             @Override
             public void onDiscoveryStopped(String type) {
-                discovering.set(false);
+                discovering = false;
             }
 
             @Override
             public void onStartDiscoveryFailed(
-                    String type, int errorCode) {
+                    String type,
+                    int errorCode) {
 
-                discovering.set(false);
+                discovering = false;
 
                 listener.onError(
-                        "Discovery failed: " + errorCode);
+                        "Discovery failed: "
+                        + errorCode);
             }
 
             @Override
             public void onStopDiscoveryFailed(
-                    String type, int errorCode) {
+                    String type,
+                    int errorCode) {
 
                 listener.onError(
-                        "Could not stop discovery: " + errorCode);
+                        "Could not stop discovery: "
+                        + errorCode);
             }
         };
 
@@ -238,31 +254,135 @@ public class DeviceDiscovery {
                 discoveryListener);
     }
 
+    private boolean isCorrectServiceType(String type) {
+
+        if (type == null) return false;
+
+        String normalized = type
+                .toLowerCase(Locale.US)
+                .trim();
+
+        if (normalized.endsWith(".")) {
+            normalized = normalized.substring(
+                    0, normalized.length() - 1);
+        }
+
+        return normalized.equals("_sftv._tcp");
+    }
+
+    private void resolveNext() {
+
+        if (stopped || resolving ||
+                resolveQueue.isEmpty()) {
+            return;
+        }
+
+        NsdServiceInfo service =
+                resolveQueue.pollFirst();
+
+        if (service == null) return;
+
+        resolving = true;
+
+        try {
+            nsd.resolveService(
+                    service,
+                    new NsdManager.ResolveListener() {
+
+                @Override
+                public void onResolveFailed(
+                        NsdServiceInfo info,
+                        int errorCode) {
+
+                    synchronized (resolveQueue) {
+                        queuedNames.remove(
+                                info.getServiceName());
+
+                        resolving = false;
+                        resolveNext();
+                    }
+                }
+
+                @Override
+                public void onServiceResolved(
+                        NsdServiceInfo info) {
+
+                    synchronized (resolveQueue) {
+
+                        String name =
+                                info.getServiceName();
+
+                        queuedNames.remove(name);
+                        resolving = false;
+
+                        if (!stopped &&
+                                !name.equals(ownServiceName) &&
+                                info.getHost() != null) {
+
+                            listener.onDeviceFound(
+                                    name,
+                                    info.getHost()
+                                            .getHostAddress(),
+                                    info.getPort());
+                        }
+
+                        resolveNext();
+                    }
+                }
+            });
+
+        } catch (Exception e) {
+
+            synchronized (resolveQueue) {
+                queuedNames.remove(
+                        service.getServiceName());
+
+                resolving = false;
+                resolveNext();
+            }
+
+            listener.onError(
+                    "Device resolution error: "
+                    + e.getMessage());
+        }
+    }
+
     public void stop() {
+
+        stopped = true;
 
         if (nsd != null) {
 
-            if (discovering.get() &&
+            if (discovering &&
                     discoveryListener != null) {
 
                 try {
                     nsd.stopServiceDiscovery(
                             discoveryListener);
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                }
             }
 
-            if (registered.get() &&
+            if (registered &&
                     registrationListener != null) {
 
                 try {
                     nsd.unregisterService(
                             registrationListener);
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                }
             }
         }
 
-        discovering.set(false);
-        registered.set(false);
+        discovering = false;
+        registered = false;
+        ownServiceName = null;
+
+        synchronized (resolveQueue) {
+            resolveQueue.clear();
+            queuedNames.clear();
+            resolving = false;
+        }
 
         if (multicastLock != null &&
                 multicastLock.isHeld()) {
