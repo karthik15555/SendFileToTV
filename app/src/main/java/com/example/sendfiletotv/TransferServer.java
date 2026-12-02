@@ -1,8 +1,12 @@
 
 package com.example.sendfiletotv;
 
+import android.content.ContentValues;
 import android.content.Context;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Environment;
+import android.provider.MediaStore;
 
 import java.io.*;
 import java.net.*;
@@ -26,6 +30,7 @@ public class TransferServer {
 
     private final Context context;
     private final Listener listener;
+
     private final ExecutorService clients =
             Executors.newCachedThreadPool();
 
@@ -35,10 +40,12 @@ public class TransferServer {
     private final String pin;
 
     public TransferServer(Context context, Listener listener) {
-        this.context = context;
+        this.context = context.getApplicationContext();
         this.listener = listener;
+
         this.pin = String.format(
-                Locale.US, "%06d",
+                Locale.US,
+                "%06d",
                 new SecureRandom().nextInt(1000000));
     }
 
@@ -50,6 +57,7 @@ public class TransferServer {
         serverSocket = new ServerSocket();
         serverSocket.setReuseAddress(true);
         serverSocket.bind(new InetSocketAddress(8765));
+
         running = true;
 
         acceptThread = new Thread(() -> {
@@ -146,13 +154,12 @@ public class TransferServer {
             }
 
             String name = getQueryName(request);
-            File target = saveIncoming(name, rawIn, length);
 
-            listener.onMessage(
-                    "Received: " + target.getName());
+            String savedName = saveIncoming(name, rawIn, length);
 
-            respond(out, 200,
-                    "Saved as " + target.getName());
+            listener.onMessage("Received: " + savedName);
+
+            respond(out, 200, "Saved as " + savedName);
 
         } catch (Exception e) {
             listener.onMessage(
@@ -165,141 +172,218 @@ public class TransferServer {
         }
     }
 
-    private File saveIncoming(
-            String name,
-            InputStream in,
-            long length) throws Exception {
+    private String saveIncoming(
+            String originalName,
+            InputStream input,
+            long totalBytes) throws IOException {
 
-        String safe = new File(name).getName()
-                .replaceAll("[^A-Za-z0-9._ -]", "_");
+        String safeName = originalName
+                .replaceAll("[\\\\/:*?\"<>|]", "_")
+                .trim();
 
-        if (safe.trim().isEmpty()
-                || safe.equals(".")
-                || safe.equals("..")) {
-            safe = "received-file";
+        if (safeName.isEmpty()) {
+            safeName = "received_file";
         }
 
-        File base = context.getExternalFilesDir(
-                Environment.DIRECTORY_DOWNLOADS);
+        Uri uri = null;
+        OutputStream output = null;
+        File legacyFile = null;
 
-        if (base == null) {
-            throw new IOException("Storage unavailable");
-        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
 
-        File dir = new File(base, "Received");
+                ContentValues values = new ContentValues();
+                values.put(
+                        MediaStore.MediaColumns.DISPLAY_NAME,
+                        safeName);
+                values.put(
+                        MediaStore.MediaColumns.MIME_TYPE,
+                        "application/octet-stream");
+                values.put(
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_DOWNLOADS
+                                + "/SendFileToTV");
+                values.put(
+                        MediaStore.MediaColumns.IS_PENDING,
+                        1);
 
-        if (!dir.exists() && !dir.mkdirs()) {
-            throw new IOException("Cannot create receive folder");
-        }
+                uri = context.getContentResolver().insert(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        values);
 
-        File target = new File(
-                dir, System.currentTimeMillis() + "_" + safe);
-
-        long received = 0;
-        long start = System.currentTimeMillis();
-
-        listener.onProgress(name, 0, length, 0);
-
-        try (OutputStream file = new BufferedOutputStream(
-                new FileOutputStream(target), 256 * 1024)) {
-
-            byte[] buffer = new byte[256 * 1024];
-
-            while (received < length) {
-                int n = in.read(
-                        buffer, 0,
-                        (int) Math.min(
-                                buffer.length, length - received));
-
-                if (n < 0) {
-                    throw new EOFException(
-                            "Connection ended before transfer finished");
+                if (uri == null) {
+                    throw new IOException(
+                            "Could not create Downloads file");
                 }
 
-                file.write(buffer, 0, n);
-                received += n;
+                output = context.getContentResolver()
+                        .openOutputStream(uri);
 
-                listener.onProgress(
-                        name,
-                        received,
-                        length,
-                        System.currentTimeMillis() - start);
+            } else {
+                File folder = new File(
+                        Environment.getExternalStoragePublicDirectory(
+                                Environment.DIRECTORY_DOWNLOADS),
+                        "SendFileToTV");
+
+                if (!folder.exists() && !folder.mkdirs()) {
+                    throw new IOException(
+                            "Could not create Downloads folder");
+                }
+
+                legacyFile = new File(folder, safeName);
+                output = new FileOutputStream(legacyFile);
             }
 
-            file.flush();
-        }
-
-        return target;
-    }
-
-    private String getQueryName(String request)
-            throws UnsupportedEncodingException {
-
-        int q = request.indexOf('?');
-
-        if (q < 0) return "received-file";
-
-        String[] parts =
-                request.substring(q + 1).split(" ");
-
-        for (String pair : parts[0].split("&")) {
-            String[] kv = pair.split("=", 2);
-
-            if (kv.length == 2 && kv[0].equals("name")) {
-                return URLDecoder.decode(kv[1], "UTF-8");
+            if (output == null) {
+                throw new IOException("Could not open output file");
             }
-        }
 
-        return "received-file";
+            byte[] buffer = new byte[64 * 1024];
+            long received = 0;
+            long startTime = System.currentTimeMillis();
+
+            try (OutputStream fileOut = output) {
+                while (received < totalBytes) {
+                    int wanted = (int) Math.min(
+                            buffer.length,
+                            totalBytes - received);
+
+                    int count = input.read(buffer, 0, wanted);
+
+                    if (count == -1) {
+                        throw new EOFException(
+                                "Connection ended before file completed");
+                    }
+
+                    fileOut.write(buffer, 0, count);
+                    received += count;
+
+                    long elapsed =
+                            System.currentTimeMillis() - startTime;
+
+                    listener.onProgress(
+                            safeName,
+                            received,
+                            totalBytes,
+                            elapsed);
+                }
+
+                fileOut.flush();
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues finished = new ContentValues();
+                finished.put(
+                        MediaStore.MediaColumns.IS_PENDING, 0);
+
+                context.getContentResolver().update(
+                        uri, finished, null, null);
+            }
+
+            return safeName;
+
+        } catch (Exception e) {
+
+            if (uri != null) {
+                context.getContentResolver().delete(
+                        uri, null, null);
+            }
+
+            if (legacyFile != null && legacyFile.exists()) {
+                legacyFile.delete();
+            }
+
+            if (e instanceof IOException) {
+                throw (IOException) e;
+            }
+
+            throw new IOException(
+                    "Could not save received file", e);
+        }
     }
 
-    private String readLine(InputStream in) throws IOException {
-        ByteArrayOutputStream b = new ByteArrayOutputStream();
-        int c;
-        boolean got = false;
+    private String getQueryName(String request) {
+        try {
+            String path = request.split(" ")[1];
+            String query = path.substring(
+                    path.indexOf('?') + 1);
 
-        while ((c = in.read()) != -1) {
-            got = true;
-            if (c == '\n') break;
-            if (c != '\r') b.write(c);
+            for (String item : query.split("&")) {
+                String[] pair = item.split("=", 2);
 
-            if (b.size() > 16384) {
+                if (pair.length == 2
+                        && pair[0].equals("name")) {
+                    return java.net.URLDecoder.decode(
+                            pair[1], "UTF-8");
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        return "received_file";
+    }
+
+    private String readLine(InputStream input)
+            throws IOException {
+
+        ByteArrayOutputStream buffer =
+                new ByteArrayOutputStream();
+
+        int value;
+
+        while ((value = input.read()) != -1) {
+            if (value == '\n') break;
+
+            if (value != '\r') {
+                buffer.write(value);
+            }
+
+            if (buffer.size() > 16384) {
                 throw new IOException("HTTP header too large");
             }
         }
 
-        if (!got && b.size() == 0) return null;
-        return b.toString("UTF-8");
+        if (value == -1 && buffer.size() == 0) {
+            return null;
+        }
+
+        return buffer.toString("UTF-8");
     }
 
     private void respond(
-            OutputStream out,
-            int code,
+            OutputStream output,
+            int status,
             String message) throws IOException {
 
-        byte[] body = message.getBytes(StandardCharsets.UTF_8);
+        String statusText = status == 200 ? "OK"
+                : status == 403 ? "Forbidden"
+                : status == 404 ? "Not Found"
+                : status == 411 ? "Length Required"
+                : "Error";
 
-        String status = code == 200 ? "OK"
-                : code == 403 ? "Forbidden"
-                : code == 411 ? "Length Required"
-                : "Not Found";
+        byte[] body = message.getBytes(
+                StandardCharsets.UTF_8);
 
-        String headers = "HTTP/1.1 " + code + " " + status
-                + "\r\nContent-Type: text/plain; charset=utf-8"
-                + "\r\nContent-Length: " + body.length
-                + "\r\nConnection: close\r\n\r\n";
+        String headers =
+                "HTTP/1.1 " + status + " " + statusText + "\r\n"
+                + "Content-Type: text/plain; charset=utf-8\r\n"
+                + "Content-Length: " + body.length + "\r\n"
+                + "Connection: close\r\n\r\n";
 
-        out.write(headers.getBytes(StandardCharsets.US_ASCII));
-        out.write(body);
-        out.flush();
+        output.write(headers.getBytes(
+                StandardCharsets.UTF_8));
+        output.write(body);
+        output.flush();
     }
 
     public void stopServer() {
         running = false;
 
         try {
-            if (serverSocket != null) serverSocket.close();
-        } catch (Exception ignored) {
+            if (serverSocket != null) {
+                serverSocket.close();
+            }
+        } catch (IOException ignored) {
         }
 
         clients.shutdownNow();
